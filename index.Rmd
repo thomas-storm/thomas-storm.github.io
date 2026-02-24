@@ -1,0 +1,329 @@
+---
+title: "Write-up for Practical Machine Learning" 
+author: Thomas S.
+date: "`r Sys.Date()`"
+bibliography: ["acm_2459236.2459256.bib"]
+biblio-style: "acm"
+link-citations: true
+output:
+  bookdown::html_document2: default
+---
+
+<style type="text/css">
+
+body { /* Normal */
+   font-size: 14px;
+   font-family: "Times New Roman", Times, serif;
+}
+td { /* Table */
+   font-size: 14px;
+   font-family: "Times New Roman", Times, serif;
+}
+p.caption { /* Caption */
+   font-size: 14px;
+   font-family: "Times New Roman", Times, serif;
+   font-weight: bold;
+}
+caption { /* Caption */
+   font-size: 14px;
+   font-family: "Times New Roman", Times, serif;
+   font-weight: bold;
+   color: Black;
+}
+h1.title {
+  font-size: 28px;
+  font-family: "Times New Roman", Times, serif;
+  font-weight: bold;
+  color: Black;
+}
+h1 { /* Header 1 */
+  font-size: 18px;
+  font-family: "Times New Roman", Times, serif;
+  font-weight: bold;
+  color: Black;
+}
+h2 { /* Header 2 */
+  font-size: 16px;
+  font-family: "Times New Roman", Times, serif;
+  font-weight: bold;
+  color: Black;
+}
+h3 { /* Header 3 */
+  font-size: 14px;
+  font-family: "Times New Roman", Times, serif;
+  font-weight: bold;
+  color: Black;
+}
+code.r{ /* Code block */
+    font-size: 12px;
+}
+pre { /* Code block - determines code spacing between lines */
+    font-size: 12px;
+}
+</style>
+
+
+# Summary
+
+Objective of the analysis is the prediction of five different classes of of barbell lifts performed by six test-participants based on data from accelerometers attached to the belt, forearm, arm, and dumbbell. A larger data set for model training and validation purposes and a quiz data set with twenty data sets for prediction was used.  Data were read into R, preprocessed, and then different classification algorithms were employed using the caret package to identify an algorithm with good prediction accuracy. The quiz data set was analysed with Gradient Boosting and Random Forest algorithms, which gave good in-sample and out-of-sample prediction accuracy.
+
+```{r packages, echo=FALSE, warning=FALSE, message=FALSE}
+
+library(knitr)
+library(caret)
+library(doParallel)
+library(kableExtra)
+
+```
+# **Data loading and preprocessing**
+
+The data were originally published as Weight Lifting Exercise ([WLE data set](http://web.archive.org/web/20161224072740/http:/groupware.les.inf.puc-rio.br/har)) by @10.1145/2459236.2459256. The sample and the quiz data sets were provided as separate .csv (comma-separated values) files and read into R using the standard "read.csv" tool.
+
+```{r import_prepro, echo=TRUE, cache=TRUE}
+
+sample <- read.csv("pml-training.csv", na.string=c("NA", "#DIV/0!", ""))
+quiz <- read.csv("pml-testing.csv", na.string=c("NA", "#DIV/0!", ""))
+
+ncol_nonprocessed <- ncol(sample)
+
+# Columns with metadata that are not relevant to prediction are removed
+sample <- sample[,-c(1:7)]
+quiz <- quiz[,-c(1:7)]
+
+# Columns with NAs in sample are removed in sample and quiz
+
+sample <- sample[ , colSums(is.na(sample))==0]
+
+intersect <- intersect(names(sample), names(quiz))
+quiz <- quiz[ , intersect]
+
+# The classe variable is converted from character into a factor
+
+sample$classe <- as.factor(sample$classe)
+
+ncol_processed <- ncol(sample)
+
+```
+
+The first seven columns containing metadata were removed, and columns with NAs were eliminated. This reduced the number of variables in the sample data set from `r ncol_nonprocessed` to `r ncol_processed`. There are `r length(sample$roll_belt)` observations in each of the variables.
+
+```{r feat, fig.width=12, fig.cap="Feature plot of variables 10 - 19 as example for data structure. The y-axes are in in different units for accelleration, gyroscope and magnetometer data from Razor inertial measurement units (IMU)."}
+
+featurePlot(x = sample[, 10:19], y = sample$classe,
+            labels = c("Feature", "Razor IMU sensor data"),
+            scales = list(x = list(relation="free"), 
+                          y = list(relation="free")))
+
+```
+
+Inspection of the data with feature plots indicated that the sample data set contained continuous data with some data being bi-modally distributed. The data looked clean and did not contain obvious outliers. It appears reasonable that the data contain information that can be used to differentiate and classify the five different activities. In Figure \@ref(fig:feat) the feature plots of variables 10 through 19 are shown as example.   
+
+# **Data analysis**
+
+Data analysis was performed using the [caret](https://github.com/topepo/caret/) R-package by @Kuhn2008. Four classification algorithms were tried: Support Vector Machines, Regularized Discriminant Analysis, Gradient Boosting, and Random Forest. Some optimization was employed for the Gradient Boosting algorithm. The in-sample and out-of-sample prediction accuracy of the algorithms was compared to select and optimal algorithm to perform the prediction for the quiz data set.
+
+## **Training and Testing Data Sets**
+
+The sample data were split into a training data set (75% of the data) and a testing data set (25% of the data).
+
+```{r split, cache=TRUE}
+
+set.seed(5322)
+
+# Create a data partition with 75:25 ratio of training:testing
+inTrain <- createDataPartition(y=sample$classe, p=0.75, list=FALSE)
+
+# Split sample set into training and testing data sets
+train <- sample[inTrain,]
+test <- sample[-inTrain,]
+
+```
+
+## **Support Vector Machines** 
+
+```{r svmL, cache=TRUE}
+
+#Parallel processing with 6 cores
+cl <- makePSOCKcluster(6)
+registerDoParallel(cl)
+
+#Linear support vector machine algorithm, model is cached
+fitControl_svmL <- trainControl(method="repeatedcv", number=10, repeats=3)
+Fit_svmL <- train(classe~., data=train, method = "svmLinear", trControl = fitControl_svmL,  preProcess = c("center","scale"))
+
+# Training data set predictions and accuracy
+pred_train_svmL <- predict(Fit_svmL, train)
+accu_train_svmL <- confusionMatrix(train$classe, pred_train_svmL)$overall[1]
+
+# Testing data set predictions and accuracy
+pred_test_svmL <- predict(Fit_svmL, test)
+accu_test_svmL<- confusionMatrix(test$classe, pred_test_svmL)$overall[1]
+
+stopCluster(cl)
+
+Fit_svmL$finalModel
+
+```
+The analysis with Support Vector Machines gave an in-sample accuracy of `r round(accu_train_svmL*100,1)`% and an out-of sample accuracy of `r round(accu_test_svmL*100,1)`%. This is a reasonable accuracy, however, was deemed insufficient for prediction.
+
+## **Regularized Discriminant Analysis**
+
+```{r rda, cache = TRUE}
+
+#Parallel processing with 6 cores
+cl <- makePSOCKcluster(6)
+registerDoParallel(cl)
+
+#Regularized Discriminant Analysis algorithm, model is cached
+fitControl_rda <- trainControl(method="repeatedcv", number = 10, repeats=3, classProbs = TRUE)
+rdaGrid = data.frame(gamma = (0:4)/4, lambda = 3/4)
+Fit_rda <- train(classe~., data=train, method="rda", tuneGrid = rdaGrid, trControl=fitControl_rda, verbose=FALSE, metric = "Accuracy")
+
+# Training data set predictions and accuracy
+pred_train_rda <- predict(Fit_rda, train)
+accu_train_rda <- confusionMatrix(train$classe, pred_train_rda)$overall[1]
+
+# Testing data set predictions and accuracy
+pred_test_rda <- predict(Fit_rda, test)
+accu_test_rda <- confusionMatrix(test$classe, pred_test_rda)$overall[1]
+
+stopCluster(cl)
+
+Fit_rda$finalModel
+
+```
+The modelling with the Regularized Discriminant Analysis algorithm showed an in-sample accuracy of `r round(accu_train_rda*100,1)`% and an out-of sample accuracy of `r round(accu_test_rda*100,1)`%. This is some improvement over the Support Vector Machines algorithm. Nevertheless, it was considered insufficient for further optimization.
+
+## **Gradient Boosting** 
+
+```{r gbm, cache=TRUE}
+
+#Parallel processing with 6 cores
+cl <- makePSOCKcluster(6)
+registerDoParallel(cl)
+
+# Gradient Boosting Machine, model is cached
+fitControl_gbm <- trainControl(method="repeatedcv", number=3, verboseIter=FALSE)
+Fit_gbm <- train(classe~., data=train, method="gbm", trControl=fitControl_gbm, verbose=FALSE)
+
+# Training data set predictions and accuracy
+pred_train_gbm <- predict(Fit_gbm, train)
+accu_train_gbm <- confusionMatrix(train$classe, pred_train_gbm)$overall[1]
+
+# Testing data set predictions and accuracy
+pred_test_gbm <- predict(Fit_gbm, test)
+accu_test_gbm <- confusionMatrix(test$classe, pred_test_gbm)$overall[1]
+
+stopCluster(cl)
+
+Fit_gbm$finalModel
+
+```
+
+Gradient Boosting gave decent in-sample accuracy of `r round(accu_train_gbm*100,1)`% and out-of-sample accuracy of `r round(accu_test_gbm*100,1)`% . Therefore, the Gradient Boosting model was optimized with different interaction depth and number of trees settings. 
+
+## **Optimized Gradient Boosting** 
+
+```{r gbm_opt, cache=TRUE}
+
+#Parallel processing with 6 cores
+cl <- makePSOCKcluster(6)
+registerDoParallel(cl)
+
+# Gradient Boosting Machine, optimized grid, model is cached
+fitControl_gbm_opt <- trainControl(method="repeatedcv", number=3, verboseIter=FALSE)
+gbmGrid <-  expand.grid(interaction.depth = c(1, 5, 9, 15), n.trees = (1:10)*10,                   shrinkage = 0.1, n.minobsinnode = 20)
+Fit_gbm_opt <- train(classe~., data=train, method="gbm", trControl=fitControl_gbm_opt, verbose=FALSE, tuneGrid = gbmGrid)
+
+# Training data set predictions and accuracy
+pred_train_gbm_opt <- predict(Fit_gbm_opt, train)
+accu_train_gbm_opt <- confusionMatrix(train$classe, pred_train_gbm_opt)$overall[1]
+
+# Testing data set predictions and accuracy
+pred_test_gbm_opt <- predict(Fit_gbm_opt, test)
+accu_test_gbm_opt <- confusionMatrix(test$classe, pred_test_gbm_opt)$overall[1]
+
+stopCluster(cl)
+
+Fit_gbm_opt$finalModel
+
+```
+
+```{r gbmoptplot, fig.width=11, fig.cap="**Comparison of different interaction depths and number of trees in the expanded search grid for the optimized Gradient Boosting Machine model. Increasing interaction depth and - to a somewhat lesser extent - the number of trees increases the model accuracy.**"}
+
+trellis.par.set(caretTheme())
+plot(Fit_gbm_opt) 
+
+```
+
+As can be seen in Figure \@ref(fig:gbmoptplot), a higher maximum tree depth and higher number of boosting iterations results in improved accuracy, with an in-sample accuracy of `r round(accu_train_gbm_opt*100,1)`% and out-of-sample accuracy of `r round(accu_test_gbm_opt*100,1)`%. 
+
+## **Random Forest**
+
+```{r randomforrest, cache = TRUE}
+
+#Parallel processing with 6 cores
+cl <- makePSOCKcluster(6)
+registerDoParallel(cl)
+
+#Random Forest algorithm, model is cached
+fitControl_rf <- trainControl(method="cv", number=3, verboseIter=FALSE)
+Fit_rf <- train(classe~., data=train, method="rf", trControl=fitControl_rf, verbose=FALSE)
+
+# Training data set predictions and accuracy
+pred_train_rf <- predict(Fit_rf, train)
+accu_train_rf <- confusionMatrix(train$classe, pred_train_rf)$overall[1]
+
+# Testing data set predictions and accuracy
+pred_test_rf <- predict(Fit_rf, test)
+accu_test_rf <- confusionMatrix(test$classe, pred_test_rf)$overall[1]
+
+cl <- makePSOCKcluster(6)
+registerDoParallel(cl)
+
+Fit_rf$finalModel
+
+```
+
+For the Random Forest model an in-sample accuracy of `r round(accu_train_rf*100,1)`% and out-of-sample accuracy of `r round(accu_test_rf*100,1)`%. This is already very good and suitable for prediction in the quiz without further optimization. 
+
+## **Model Comparison**
+
+```{r modelcomp, echo=FALSE}
+
+Models <- c("Support Vector Machines", "Regularized Discriminant Analysis", "Gradient Boosting","Gradient Boosting (optimized)", "Random Forest")
+
+InSampAccu <- round(c(accu_train_svmL, accu_train_rda, accu_train_gbm, accu_train_gbm_opt, accu_train_rf)*100,1)
+
+OutSampAccu <- round(c(accu_test_svmL, accu_test_rda, accu_test_gbm, accu_test_gbm_opt, accu_test_rf)*100,1)
+
+Accuracy_Comp <- data.frame(Model = Models, "Accuracy (in-sample) [%]" = InSampAccu, "Accuracy (out-of-sample) [%]" = OutSampAccu, check.names = FALSE)
+
+Accuracy_Comp %>% kable(caption = "Comparison of in-sample and out-of-sample accuracy of the models evaluated.")
+
+```
+The Gradient Boosting and Random Forest model have optimal in-sample and very good out-of sample accuracy, see Table \@ref(tab:modelcomp). After optimizing the Gradient Boosting algorithm performs equally well to the Random Forest algorithm. The in-sample accuracy is `r round(accu_train_rf*100,1)`% and out-of-sample accuracy is `r round(accu_test_rf*100,1)`%.
+
+# **Quiz**
+
+The optimized gradient boosting model and the random forest model were used for prediction of the quiz data set. The high out-of-sample accuracy indicates a good likelihood of correct prediction. Both algorithms make the same predictions for the "classe"-variable and the same activities are identified in the quiz data set. 
+
+```{r quiz_gbm_opt, cache=TRUE}
+
+quiz_gbm_opt <- predict(Fit_gbm_opt, quiz)
+
+quiz_gbm_opt
+
+```
+
+```{r quiz_rf, cache=TRUE}
+
+quiz_rf <- predict(Fit_rf, quiz)
+
+quiz_rf
+
+setequal(quiz_gbm_opt, quiz_rf)
+
+```
+
+# **References** {-}
